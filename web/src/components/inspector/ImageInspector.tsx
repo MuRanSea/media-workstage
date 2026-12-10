@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { IMAGE_MODELS, MJ_SPEED_LABELS, SEEDREAM_PIXEL_MAP, type MjSpeed, type SpatialCard } from '../../types/canvas.ts';
 import { buildProviderGroups, findModelOption, isProviderMissing } from '../../engine/channelModels.ts';
 import { protocolOf } from '../../engine/providers.ts';
+import { LINK42_SMART_RATIO, link42ImageSize, link42ImageSpec } from '../../engine/link42.ts';
 import { imageModePatch, imageModelPatch, imageReferenceLimit, isSeedreamProOrFlash, removeReferencePatch } from '../../engine/cardParams.ts';
 import { MJ_MAX_REFERENCES, MJ_MIN_BLEND_IMAGES } from '../../engine/midjourney.ts';
 import { refTag } from '../../engine/refTags.ts';
@@ -36,6 +37,8 @@ export const ImageInspector: React.FC<Props> = ({ card, cards, update, linkedPro
   const isSeedream = protocolOf(provider) === 'ark';
   const isMidjourney = protocolOf(provider) === 'midjourney';
   const isHeighliner = protocolOf(provider) === 'heighliner';
+  const isLink42 = protocolOf(provider) === 'link42';
+  const link42Rules = isLink42 ? link42ImageSpec(provider, card.model) : undefined;
   const refs = card.references ?? [];
   const refLimit = imageReferenceLimit(card);
   const def = IMAGE_MODELS.find((m) => m.id === card.model) ?? IMAGE_MODELS[0];
@@ -97,6 +100,123 @@ export const ImageInspector: React.FC<Props> = ({ card, cards, update, linkedPro
                 </>
               )}
             </>
+          ) : isLink42 ? (
+            link42Rules?.promptOnly ? (
+              <p className="text-[11px] leading-relaxed text-slate-500">这个模型只发送提示词。</p>
+            ) : (
+              <>
+                {link42Rules?.allowCustom && (
+                  <Field label="设定方式">
+                    <Segmented
+                      accent="pink"
+                      value={card.sizeMode ?? 'tier'}
+                      onChange={(v) => update({ sizeMode: v })}
+                      options={[
+                        { value: 'tier', label: '清晰度 + 比例' },
+                        { value: 'custom_pixels', label: '自定义宽高' },
+                      ]}
+                    />
+                  </Field>
+                )}
+                {link42Rules?.allowCustom && card.sizeMode === 'custom_pixels' ? (
+                  <Field
+                    label="宽 x 高"
+                    hint={
+                      link42Rules.minPixels && link42Rules.maxPixels
+                        ? `${link42Rules.minPixels.toLocaleString('en-US')}–${link42Rules.maxPixels.toLocaleString('en-US')} 像素，宽高比 1:16–16:1`
+                        : '写成 2048x1152'
+                    }
+                  >
+                    <input
+                      value={card.customPixels ?? ''}
+                      onChange={(e) => update({ customPixels: e.target.value })}
+                      placeholder="例如 2048x1152"
+                      className={`${inputClass} font-mono focus:border-pink-500`}
+                    />
+                  </Field>
+                ) : (
+                  <>
+                    <Field label="清晰度">
+                      <Segmented
+                        accent="pink"
+                        mono
+                        value={card.imageTier ?? link42Rules?.defaultTier ?? '2K'}
+                        onChange={(t) => update({ imageTier: t })}
+                        options={(link42Rules?.tiers ?? []).map((t) => ({ value: t, label: t }))}
+                      />
+                    </Field>
+                    {(link42Rules?.ratios.length ?? 0) > 0 && (
+                      <Field
+                        label="比例"
+                        aside={
+                          (card.imageRatioPreset ?? link42Rules?.ratios[0]) === LINK42_SMART_RATIO
+                            ? '由模型决定'
+                            : link42ImageSize(card.imageTier ?? link42Rules?.defaultTier ?? '2K', card.imageRatioPreset ?? link42Rules?.ratios[0])
+                        }
+                      >
+                        <Segmented
+                          accent="pink"
+                          mono
+                          columns={4}
+                          value={link42Rules?.ratios.includes(ratio) ? ratio : link42Rules?.ratios[0] ?? ratio}
+                          onChange={(r) => update({ imageRatioPreset: r as SpatialCard['imageRatioPreset'] })}
+                          options={(link42Rules?.ratios ?? []).map((r) => ({ value: r, label: r }))}
+                        />
+                      </Field>
+                    )}
+                  </>
+                )}
+                {link42Rules?.allowSequential && (
+                  <Toggle
+                    label="组图"
+                    hint="打开后按张数一次出多张，并发送 sequential_image_generation=auto"
+                    checked={card.imageMode === 'sequential'}
+                    onChange={(v) => update({ imageMode: v ? 'sequential' : 'single', imageCount: v ? Math.max(2, card.imageCount ?? 2) : 1 })}
+                  />
+                )}
+                {link42Rules?.allowSequential && card.imageMode === 'sequential' && (
+                  <Field label="张数">
+                    <Segmented
+                      accent="pink"
+                      mono
+                      value={card.imageCount ?? 2}
+                      onChange={(n) => update({ imageCount: Number(n) })}
+                      options={Array.from({ length: link42Rules.maxN }, (_, i) => ({ value: i + 1, label: String(i + 1) }))}
+                    />
+                  </Field>
+                )}
+                {link42Rules?.allowLayer && (
+                  <Toggle
+                    label="图层拆分"
+                    hint="需要连入 1 张参考图"
+                    checked={card.imageMode === 'layer_decomp'}
+                    onChange={(v) => update({ imageMode: v ? 'layer_decomp' : 'single' })}
+                  />
+                )}
+                {link42Rules && link42Rules.defaultTier !== 'auto' && (
+                  <>
+                    <Toggle
+                      label="透明背景"
+                      hint="打开后输出 PNG"
+                      checked={card.background === 'transparent'}
+                      onChange={(v) => update({ background: v ? 'transparent' : 'opaque', imageFormat: v ? 'png' : 'jpeg' })}
+                    />
+                    <Toggle label="水印" checked={!!card.watermark} onChange={(v) => update({ watermark: v })} />
+                  </>
+                )}
+                <Field label="返回格式">
+                  <Segmented
+                    accent="pink"
+                    value={card.imageResponseFormat ?? 'url'}
+                    onChange={(v) => update({ imageResponseFormat: v })}
+                    options={[
+                      { value: 'url', label: '链接' },
+                      { value: 'b64_json', label: 'Base64' },
+                    ]}
+                  />
+                </Field>
+              </>
+            )
           ) : isMidjourney ? (
             <>
               <Field label="比例" hint="作为 --ar 加到提示词后面；提示词里自己写了 --ar 时以提示词为准。">
@@ -119,7 +239,7 @@ export const ImageInspector: React.FC<Props> = ({ card, cards, update, linkedPro
         </Section>
       )}
 
-      {(isMidjourney || ((isHeighliner || isSeedream) && refLimit > 0)) && (
+      {(isMidjourney || ((isHeighliner || isSeedream || isLink42) && refLimit > 0)) && (
         <Section title={`参考图 ${refs.length}/${isMidjourney ? MJ_MAX_REFERENCES : refLimit}`}>
           {isMidjourney && (
             <Field

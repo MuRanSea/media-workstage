@@ -1,10 +1,12 @@
+import { TextOptions } from './TextOptions.tsx';
+import { oldChoice, newChoice } from '../../services/textRuns.ts';
 import React, { useMemo } from 'react';
 import type { SpatialCard } from '../../types/canvas.ts';
 import { buildProviderGroups, findModelOption, isProviderMissing } from '../../engine/channelModels.ts';
 import { TEXT_PRESETS, getTextPreset } from '../../engine/textPresets.ts';
 import { useChannels } from '../../services/channels.ts';
 import { ProviderModelPicker } from '../cards/ProviderModelPicker.tsx';
-import { Field, Section, Segmented } from '../ui/index.ts';
+import { useToast, Field, Section, Segmented } from '../ui/index.ts';
 
 const PRESET_HINTS: Record<string, string> = {
   image_prompt: '把你的想法改写成适合生图模型的提示词。',
@@ -12,10 +14,15 @@ const PRESET_HINTS: Record<string, string> = {
   free: '直接和模型对话，不附加任何指令。',
 };
 
-export const TextInspector: React.FC<{ card: SpatialCard; update: (patch: Partial<SpatialCard>) => void }> = ({ card, update }) => {
+export const TextInspector: React.FC<{ card: SpatialCard; update: (patch: Partial<SpatialCard>) => void }> = ({
+  card,
+  update,
+}) => {
   const channels = useChannels();
+  const toast = useToast();
   const groups = useMemo(() => buildProviderGroups(channels, 'text'), [channels]);
   const provider = card.provider ?? groups[0]?.provider ?? 'openai';
+  const channel = channels.find((p) => p.id === provider);
   const preset = getTextPreset(card.textPreset);
 
   return (
@@ -35,11 +42,21 @@ export const TextInspector: React.FC<{ card: SpatialCard; update: (patch: Partia
           <ProviderModelPicker
             groups={groups}
             provider={provider}
-          missing={isProviderMissing(channels, card.provider)}
+            missing={isProviderMissing(channels, card.provider)}
             model={card.model}
             modelLabel={findModelOption(groups, provider, card.model)?.label ?? (card.model || '选择模型')}
             accent="emerald"
-            onSelect={(opt) => update({ provider: opt.provider, model: opt.id })}
+            onSelect={(opt) => {
+              if (opt.id !== card.model || opt.provider !== card.provider) {
+                if (card.textOptions?.effort || card.textOptions?.budget !== undefined)
+                  toast('已切换模型，思考设置已恢复为模型默认');
+                update({
+                  provider: opt.provider,
+                  model: opt.id,
+                  textOptions: { ...newChoice, mode: card.textOptions?.mode ?? 'buffered' },
+                });
+              }
+            }}
           />
         ) : (
           <p className="text-[11px] leading-relaxed text-amber-200">
@@ -47,6 +64,13 @@ export const TextInspector: React.FC<{ card: SpatialCard; update: (patch: Partia
           </p>
         )}
       </Section>
+      <TextOptions
+        provider={channel?.protocol}
+        choice={card.textOptions ?? oldChoice}
+        routes={channel?.text_routes?.[card.model] ?? []}
+        images={!!card.references?.length}
+        update={(textOptions) => update({ textOptions })}
+      />
     </>
   );
 };

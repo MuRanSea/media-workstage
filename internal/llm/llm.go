@@ -48,7 +48,7 @@ var anthropicImageTypes = map[string]bool{"image/jpeg": true, "image/png": true,
 func Supported(protocol model.Protocol) bool {
 	switch protocol {
 	case model.ProtocolOpenAICompatible, model.ProtocolAPIMart, model.ProtocolArk, model.ProtocolMiniMax, model.ProtocolGemini,
-		model.ProtocolAnthropic, model.ProtocolHeighliner:
+		model.ProtocolAnthropic, model.ProtocolHeighliner, model.ProtocolLink42:
 		return true
 	}
 	return false
@@ -71,9 +71,9 @@ func Generate(ctx context.Context, client *http.Client, protocol model.Protocol,
 			map[string]any{"thinking": map[string]string{"type": "disabled"}})
 	case model.ProtocolMiniMax:
 		text, err = chatCompletions(ctx, client, baseURL+"/text/chatcompletion_v2", apiKey, req, nil)
-	case model.ProtocolHeighliner:
-		// The base URL is the gateway root; its text entry lives under /v1. Standard
-		// fields only: the gateway routes to many vendors and rejects unknown ones.
+	case model.ProtocolHeighliner, model.ProtocolLink42:
+		// The base URL is the site root; Chat Completions lives under /v1.
+		// Standard fields only: the gateway routes to many vendors and rejects unknown ones.
 		text, err = chatCompletions(ctx, client, baseURL+"/v1/chat/completions", apiKey, req, nil)
 	case model.ProtocolGemini:
 		text, err = geminiGenerate(ctx, client, baseURL, apiKey, req)
@@ -120,14 +120,19 @@ func userContent(req Request) any {
 	return parts
 }
 
-// chatCompletions calls an OpenAI-style endpoint; extra adds provider-specific body fields.
-func chatCompletions(ctx context.Context, client *http.Client, endpoint, apiKey string, req Request, extra map[string]any) (string, error) {
+// chatBody is shared by JSON and streaming Chat Completions.
+func chatBody(req Request) map[string]any {
 	messages := make([]chatMessage, 0, 2)
 	if strings.TrimSpace(req.System) != "" {
 		messages = append(messages, chatMessage{Role: "system", Content: req.System})
 	}
 	messages = append(messages, chatMessage{Role: "user", Content: userContent(req)})
 	payload := map[string]any{"model": req.Model, "messages": messages}
+	return payload
+}
+
+func chatCompletions(ctx context.Context, client *http.Client, endpoint, apiKey string, req Request, extra map[string]any) (string, error) {
+	payload := chatBody(req)
 	for k, v := range extra {
 		payload[k] = v
 	}
@@ -164,10 +169,8 @@ func chatCompletions(ctx context.Context, client *http.Client, endpoint, apiKey 
 	return resp.Choices[0].Message.Content, nil
 }
 
-// anthropicMessages calls the Messages API. Extended thinking stays off and only text
-// blocks are read; images are always inlined, since relays differ on URL sources and
-// Anthropic cannot reach local addresses.
-func anthropicMessages(ctx context.Context, client *http.Client, endpoint, apiKey string, req Request) (string, error) {
+// messagesBody inlines images: relays differ on URL sources and cannot reach local addresses.
+func messagesBody(ctx context.Context, client *http.Client, req Request) (map[string]any, error) {
 	type imageSource struct {
 		Type      string `json:"type"`
 		MediaType string `json:"media_type"`
@@ -188,13 +191,13 @@ func anthropicMessages(ctx context.Context, client *http.Client, endpoint, apiKe
 		for i, img := range req.Images {
 			mime, data, err := inlineImage(ctx, client, img)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			if !anthropicImageTypes[mime] {
-				return "", fmt.Errorf("第 %d 张图片格式为 %s，Anthropic 只接受 JPEG / PNG / GIF / WebP", i+1, mime)
+				return nil, fmt.Errorf("第 %d 张图片格式为 %s，Anthropic 只接受 JPEG / PNG / GIF / WebP", i+1, mime)
 			}
 			if len(data) > anthropicMaxImageBytes {
-				return "", fmt.Errorf("第 %d 张图片超过 Anthropic 单张 5 MB 的上限", i+1)
+				return nil, fmt.Errorf("第 %d 张图片超过 Anthropic 单张 5 MB 的上限", i+1)
 			}
 			blocks = append(blocks, block{Type: "image", Source: &imageSource{Type: "base64", MediaType: mime, Data: data}})
 		}
@@ -208,6 +211,14 @@ func anthropicMessages(ctx context.Context, client *http.Client, endpoint, apiKe
 	}
 	if strings.TrimSpace(req.System) != "" {
 		payload["system"] = req.System
+	}
+	return payload, nil
+}
+
+func anthropicMessages(ctx context.Context, client *http.Client, endpoint, apiKey string, req Request) (string, error) {
+	payload, err := messagesBody(ctx, client, req)
+	if err != nil {
+		return "", err
 	}
 	body, _ := json.Marshal(payload)
 
@@ -242,7 +253,7 @@ func anthropicMessages(ctx context.Context, client *http.Client, endpoint, apiKe
 	return sb.String(), nil
 }
 
-func geminiGenerate(ctx context.Context, client *http.Client, baseURL, apiKey string, req Request) (string, error) {
+func geminiBody(ctx context.Context, client *http.Client, req Request) (map[string]any, error) {
 	type inlineData struct {
 		MimeType string `json:"mimeType"`
 		Data     string `json:"data"`
@@ -259,7 +270,7 @@ func geminiGenerate(ctx context.Context, client *http.Client, baseURL, apiKey st
 	for _, img := range req.Images {
 		mime, data, err := inlineImage(ctx, client, img)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		userParts = append(userParts, part{InlineData: &inlineData{MimeType: mime, Data: data}})
 	}
@@ -268,6 +279,14 @@ func geminiGenerate(ctx context.Context, client *http.Client, baseURL, apiKey st
 	}
 	if strings.TrimSpace(req.System) != "" {
 		payload["systemInstruction"] = content{Parts: []part{{Text: req.System}}}
+	}
+	return payload, nil
+}
+
+func geminiGenerate(ctx context.Context, client *http.Client, baseURL, apiKey string, req Request) (string, error) {
+	payload, err := geminiBody(ctx, client, req)
+	if err != nil {
+		return "", err
 	}
 	body, _ := json.Marshal(payload)
 

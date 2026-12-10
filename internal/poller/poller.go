@@ -613,14 +613,18 @@ func (p *TaskPoller) finishSuccessfulTask(task *model.MediaTask, res *adapter.Po
 	now := time.Now().UTC()
 	task.Status = model.TaskStatusSucceeded
 	task.Progress = 100
-	task.OutputDurationSec = res.OutputDurationSec
-	task.UsageTokens = res.UsageTokens
+	if task.CompletedAt == nil {
+		task.CompletedAt = &now
+		task.OutputDurationSec = res.OutputDurationSec
+		task.UsageTokens = res.UsageTokens
+	}
 	task.BillingDetailsJSON = res.BillingDetailsJSON
 	task.ResultActions = res.ResultActions
-	task.ResultText = res.Text
+	if res.Text != "" || task.ResultText == "" {
+		task.ResultText = res.Text
+	}
 	task.ResultVersion = res.ResultVersion
 	task.Contents = res.Contents
-	task.CompletedAt = &now
 	task.UpdatedAt = now
 	if err := p.db.Omit("Assets").Save(task).Error; err != nil {
 		log.Printf("[TaskPoller] Error updating succeeded task %s: %v", task.ID, err)

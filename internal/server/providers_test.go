@@ -385,7 +385,7 @@ func TestInferModelType_CoversAggregatorFamilies(t *testing.T) {
 
 // Channels with a live catalog must not bind anything the user did not tick.
 func TestBoundModels_ListableProvidersStartEmpty(t *testing.T) {
-	for _, id := range []string{"openai", "google", "anthropic", "apimart"} {
+	for _, id := range []string{"openai", "google", "anthropic", "apimart", "link42"} {
 		spec, _ := findProvider(nil, id)
 		models := resolveProvider(spec, nil).Models
 		assert.NotNil(t, models, id)
@@ -637,6 +637,7 @@ func TestGetConfig_ListsProtocolAndPresetFlag(t *testing.T) {
 		"openai":     model.ProtocolOpenAICompatible,
 		"anthropic":  model.ProtocolAnthropic,
 		"apimart":    model.ProtocolAPIMart,
+		"link42":     model.ProtocolLink42,
 	}, got)
 	for _, spec := range presetProviders {
 		_, ok := protocolSpecs[spec.Protocol]
@@ -680,4 +681,23 @@ func TestBoundModelsEmptySavedListKeepsPresets(t *testing.T) {
 	if len(got) != 1 || got[0].ID != "x" {
 		t.Fatalf("non-empty saved list should win, got %+v", got)
 	}
+}
+
+func TestListLink42ModelsKeepsPlazaSpecs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/models", r.URL.Path)
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"doubao-seedream-5-5","modality":"image","image_options":{"sizes":["1K","1.5K","2K"],"default_size":"2K","max_images":1,"allow_custom_size":true,"min_pixels":921600,"max_pixels":4624220}},
+			{"id":"seedance-2","modality":"video","capabilities":{"audio":true},"video_options":{"duration_min":4,"duration_max":15,"resolutions":["720p"],"ratios":["16:9"],"reference_limits":{"images_max":9,"videos_max":3,"audio_max":3,"total_max":15,"modes":["reference"]}}}
+		]}`))
+	}))
+	defer srv.Close()
+	models, err := listLink42Models(context.Background(), srv.Client(), srv.URL, "sk")
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+	assert.Equal(t, "image", models[0].Type)
+	assert.Contains(t, string(models[0].Capability), `"sizes":["1K","1.5K","2K"]`)
+	assert.Equal(t, "video", models[1].Type)
+	assert.Contains(t, string(models[1].Capability), `"audio":true`)
+	assert.Contains(t, string(models[1].Capability), `"ratios":["16:9"]`)
 }

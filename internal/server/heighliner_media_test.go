@@ -128,6 +128,9 @@ func TestMediaManagement_OnlyCallsOriginalResources(t *testing.T) {
 	require.Equal(t, model.TaskStatusSucceeded, billing.Status)
 	require.Equal(t, model.DeliveryComplete, billing.DeliveryStatus)
 	require.Contains(t, billing.BillingDetailsJSON, `"settled"`)
+	check("POST", "/api/tasks/local-bill/delivery/retry?project_id=other", "", nil, 404)
+	check("POST", "/api/tasks/local-bill/delivery/retry?project_id=p1", "", nil, 202)  // complete is idempotent
+	check("POST", "/api/tasks/"+task.ID+"/delivery/retry?project_id=p1", "", nil, 409) // generation running
 	require.Len(t, calls, 9)
 }
 

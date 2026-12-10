@@ -1,8 +1,10 @@
+import { oldChoice } from '../services/textRuns.ts';
 import type { GenerateTextPayload, TextImage } from '../services/api.ts';
 import type { SpatialCard } from '../types/canvas.ts';
 import { withEffectivePrompt } from './connections.ts';
 import { getTextPreset } from './textPresets.ts';
 import { resolveReferenceAsset } from './videoCompiler.ts';
+import { protocolOf } from './providers.ts';
 
 /**
  * Builds the request for one run of a text generation card: the prompt (or the
@@ -16,9 +18,11 @@ export function compileTextPayload(card: SpatialCard, cards: SpatialCard[]): Gen
   if (!submitted.prompt.trim()) throw new Error('请先填写想法');
 
   const position = new Map<number, number>();
+  const link42 = protocolOf(card.provider) === 'link42';
   const images: TextImage[] = (card.references ?? []).map((ref, i) => {
-    // Any protocol but Ark: an LLM needs a link or the file, never an asset-library id.
-    const resolved = resolveReferenceAsset(ref, cards, 'openai_compatible');
+    const saved = link42 ? cards.find((c) => c.id === ref.cardId)?.link42Assets?.[card.provider!] : undefined;
+    // Any protocol but Ark and LINK42: an LLM needs a link or the file, never an Ark asset-library id.
+    const resolved = saved ? { url: saved } : resolveReferenceAsset(ref, cards, link42 ? 'link42' : 'openai_compatible');
     position.set(ref.tagIndex, i + 1);
     return {
       card_id: ref.cardId,
@@ -38,6 +42,7 @@ export function compileTextPayload(card: SpatialCard, cards: SpatialCard[]): Gen
     .trim();
 
   return {
+    text_options: card.textOptions ?? oldChoice,
     provider: card.provider,
     model: card.model,
     system: getTextPreset(card.textPreset).system,

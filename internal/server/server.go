@@ -224,6 +224,7 @@ func (s *Server) SetupRouter() *gin.Engine {
 		api.POST("/config/models", s.sameOriginOnlyMiddleware(), s.handleListModels)
 		api.POST("/providers", s.sameOriginOnlyMiddleware(), s.handleCreateProvider)
 		api.DELETE("/providers/:id", s.sameOriginOnlyMiddleware(), s.handleDeleteProvider)
+		api.POST("/providers/:id/link42/assets", s.sameOriginOnlyMiddleware(), s.handleLink42Asset)
 		// Spends the user's tokens with stored keys, so same-origin only as well.
 		api.POST("/llm/generate", s.sameOriginOnlyMiddleware(), s.handleGenerateText)
 		// Gin binds JSON whatever the Content-Type, so a cross-site form post could
@@ -471,7 +472,7 @@ func (s *Server) handleUpdateConfig(c *gin.Context) {
 // misconfigured provider stops being offered on cards. Providers that run mocked fall
 // back to the mock; keys set through environment variables still apply.
 func (s *Server) clearProvider(c *gin.Context, spec providerSpec) {
-	keys := []string{spec.ID + "_api_key", spec.ID + "_base_url", spec.ID + "_models", capabilitiesKey(spec.ID)}
+	keys := []string{spec.ID + "_api_key", spec.ID + "_base_url", spec.ID + "_models", capabilitiesKey(spec.ID), spec.ID + "_text_catalog"}
 	for _, extra := range spec.extraKeys() {
 		keys = append(keys, spec.ID+"_"+extra)
 	}
@@ -567,6 +568,19 @@ func (s *Server) handleListModels(c *gin.Context) {
 		return
 	}
 	// Descriptors are kept as fetched, so cards render from them offline (ADR 0010).
+	if spec.Protocol == model.ProtocolHeighliner {
+		cache := textCatalogCache{Base: strings.TrimRight(baseURL, "/"), Models: map[string][]llm.Route{}}
+		for _, m := range models {
+			if len(m.TextCatalog) > 0 {
+				cache.Models[m.ID] = m.TextCatalog
+			}
+		}
+		raw, _ := json.Marshal(cache)
+		if err := upsertConfigs(s.db, map[string]string{spec.ID + "_text_catalog": string(raw)}); err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+	}
 	if caps := catalogCapabilities(models); caps != nil {
 		capsJSON, _ := json.Marshal(caps)
 		if err := upsertConfigs(s.db, map[string]string{capabilitiesKey(spec.ID): string(capsJSON)}); err != nil {
@@ -693,11 +707,12 @@ func (s *Server) handleTestConfig(c *gin.Context) {
 }
 
 type GenerateTextPayload struct {
-	ProjectID string `json:"project_id"`
-	Provider  string `json:"provider" binding:"required"`
-	Model     string `json:"model" binding:"required"`
-	System    string `json:"system"`
-	Prompt    string `json:"prompt" binding:"required"`
+	Options   *llm.Choice `json:"text_options"`
+	ProjectID string      `json:"project_id"`
+	Provider  string      `json:"provider" binding:"required"`
+	Model     string      `json:"model" binding:"required"`
+	System    string      `json:"system"`
+	Prompt    string      `json:"prompt" binding:"required"`
 	// Images connected to the text card, sent with the user turn in order.
 	Images []model.ReferenceItem `json:"images"`
 }
@@ -707,11 +722,6 @@ type GenerateTextPayload struct {
 func (s *Server) handleGenerateText(c *gin.Context) {
 	var payload GenerateTextPayload
 	if err := c.ShouldBindJSON(&payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	images, err := s.textRunImages(payload.ProjectID, payload.Images)
-	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -726,19 +736,21 @@ func (s *Server) handleGenerateText(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "服务商 " + providerName(spec, stored) + " 未配置 API Key"})
 		return
 	}
-
-	client := &http.Client{Timeout: 3 * time.Minute}
-	text, err := llm.Generate(c.Request.Context(), client, spec.Protocol, baseURL, apiKey, llm.Request{
-		Model:  payload.Model,
-		System: payload.System,
-		Prompt: payload.Prompt,
-		Images: images,
-	})
+	var (
+		images []string
+		err    error
+	)
+	if spec.Protocol == model.ProtocolLink42 {
+		images, err = s.link42TextImages(c.Request.Context(), baseURL, apiKey, payload)
+	} else {
+		images, err = s.textRunImages(payload.ProjectID, payload.Images)
+	}
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"text": text})
+
+	s.runText(c, stored, spec, baseURL, apiKey, payload, images)
 }
 
 // textRunImages turns a text card's image references into what an LLM takes: project

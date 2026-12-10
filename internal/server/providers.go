@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,7 +28,9 @@ type boundModel struct {
 	// Capability is the model's capability descriptor from a Heighliner gateway's media
 	// catalog. Catalog listings carry it, and it is saved per provider under
 	// "<id>_capabilities" when the catalog is fetched, never with the binding itself.
-	Capability json.RawMessage `json:"capability,omitempty"`
+	Capability    json.RawMessage `json:"capability,omitempty"`
+	TextCatalog   []llm.Route     `json:"text_catalog,omitempty"`
+	TextOverrides llm.Overrides   `json:"text_overrides,omitempty"`
 }
 
 func img(id string) boundModel  { return boundModel{ID: id, Type: "image"} }
@@ -148,6 +151,14 @@ var protocolSpecs = map[model.Protocol]protocolSpec{
 		},
 		probeNeeds2xx: true,
 		listModels:    listAPIMartModels,
+	},
+	model.ProtocolLink42: {
+		newProbe: func(ctx context.Context, baseURL, apiKey string, _ map[string]string) (*http.Request, error) {
+			return newBearerRequest(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/v1/models", apiKey)
+		},
+		probeNeeds2xx: true,
+		listModels:    listLink42Models,
+		notFoundHint:  "接口路径不存在 (HTTP 404: %s)：Base URL 请填写站点根地址，如 https://www.link42.ai，不要带 /v1",
 	},
 	model.ProtocolHeighliner: {
 		newProbe: func(ctx context.Context, baseURL, apiKey string, _ map[string]string) (*http.Request, error) {
@@ -289,6 +300,14 @@ var presetProviders = []providerSpec{
 		APIKeyEnv:      "APIMART_API_KEY",
 		BaseURLEnv:     "APIMART_BASE_URL",
 	},
+	{
+		ID:             "link42",
+		Name:           "LINK42",
+		Protocol:       model.ProtocolLink42,
+		DefaultBaseURL: "https://www.link42.ai",
+		APIKeyEnv:      "LINK42_API_KEY",
+		BaseURLEnv:     "LINK42_BASE_URL",
+	},
 }
 
 // customProvidersKey holds the Custom Providers, in creation order, as JSON.
@@ -360,16 +379,17 @@ func nameTakenBy(stored map[string]string, name, exceptID string) (providerSpec,
 
 // providerView is the masked, client-safe state of one provider.
 type providerView struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Protocol      model.Protocol    `json:"protocol"`
-	Preset        bool              `json:"preset"`
-	BaseURL       string            `json:"base_url"`
-	IsConfigured  bool              `json:"is_configured"`
-	MaskedKey     string            `json:"masked_key"`
-	Extra         map[string]string `json:"extra,omitempty"`
-	Models        []boundModel      `json:"models"`
-	CanListModels bool              `json:"can_list_models"`
+	ID            string                 `json:"id"`
+	Name          string                 `json:"name"`
+	Protocol      model.Protocol         `json:"protocol"`
+	Preset        bool                   `json:"preset"`
+	BaseURL       string                 `json:"base_url"`
+	IsConfigured  bool                   `json:"is_configured"`
+	MaskedKey     string                 `json:"masked_key"`
+	Extra         map[string]string      `json:"extra,omitempty"`
+	Models        []boundModel           `json:"models"`
+	TextRoutes    map[string][]llm.Route `json:"text_routes,omitempty"`
+	CanListModels bool                   `json:"can_list_models"`
 	// Presets are the provider's built-in models, offered as "恢复默认" in the binding panel.
 	Presets []boundModel `json:"presets,omitempty"`
 }
@@ -416,7 +436,9 @@ func providerExtras(spec providerSpec, stored map[string]string) map[string]stri
 
 func resolveProvider(spec providerSpec, stored map[string]string) providerView {
 	baseURL, apiKey := ProviderCredentials(stored, spec.ID)
+	models := boundModels(spec, stored)
 	return providerView{
+		TextRoutes:    textRoutes(spec, stored, baseURL, models),
 		ID:            spec.ID,
 		Name:          providerName(spec, stored),
 		Protocol:      spec.Protocol,
@@ -425,7 +447,7 @@ func resolveProvider(spec providerSpec, stored map[string]string) providerView {
 		IsConfigured:  apiKey != "",
 		MaskedKey:     adapter.MaskSecret(apiKey),
 		Extra:         providerExtras(spec, stored),
-		Models:        boundModels(spec, stored),
+		Models:        models,
 		CanListModels: spec.protocol().listModels != nil,
 		Presets:       spec.Presets,
 	}
@@ -528,7 +550,11 @@ func sanitizeBoundModels(in []boundModel) []boundModel {
 			continue
 		}
 		seen[id] = true
-		out = append(out, boundModel{ID: id, Type: m.Type})
+		saved := boundModel{ID: id, Type: m.Type}
+		if m.Type == "chat" {
+			saved.TextOverrides = m.TextOverrides
+		}
+		out = append(out, saved)
 	}
 	return out
 }
@@ -673,6 +699,60 @@ func sortModels(models []boundModel) []boundModel {
 		return models[i].ID < models[j].ID
 	})
 	return models
+}
+
+func listLink42Models(ctx context.Context, client *http.Client, baseURL, apiKey string) ([]boundModel, error) {
+	req, err := newBearerRequest(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/v1/models", apiKey)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Data []struct {
+			ID           string          `json:"id"`
+			Modality     string          `json:"modality"`
+			Capabilities json.RawMessage `json:"capabilities"`
+			ImageOptions json.RawMessage `json:"image_options"`
+			VideoOptions json.RawMessage `json:"video_options"`
+		} `json:"data"`
+	}
+	if err := fetchJSON(client, req, &resp); err != nil {
+		return nil, err
+	}
+	models := make([]boundModel, 0, len(resp.Data))
+	for _, m := range resp.Data {
+		kind := m.Modality
+		if kind != "image" && kind != "video" && kind != "chat" {
+			kind = adapter.Link42ModelType(m.ID)
+			if kind == "" {
+				kind = inferModelType(m.ID)
+			}
+		}
+		models = append(models, boundModel{ID: m.ID, Type: kind, Capability: link42CatalogJSON(m.Capabilities, m.ImageOptions, m.VideoOptions)})
+	}
+	return sortModels(models), nil
+}
+
+// link42CatalogJSON keeps the plaza specs (image_options, video_options, capabilities)
+// so cards can offer that model's resolutions and ratios after the list is fetched.
+func link42CatalogJSON(capabilities, imageOptions, videoOptions json.RawMessage) json.RawMessage {
+	payload := map[string]json.RawMessage{}
+	if len(capabilities) > 0 && string(capabilities) != "null" {
+		payload["capabilities"] = capabilities
+	}
+	if len(imageOptions) > 0 && string(imageOptions) != "null" {
+		payload["image_options"] = imageOptions
+	}
+	if len(videoOptions) > 0 && string(videoOptions) != "null" {
+		payload["video_options"] = videoOptions
+	}
+	if len(payload) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	return raw
 }
 
 func listOpenAIModels(ctx context.Context, client *http.Client, baseURL, apiKey string) ([]boundModel, error) {
@@ -867,13 +947,17 @@ func listHeighlinerModels(ctx context.Context, client *http.Client, baseURL, api
 		if mediaIDs[m.ID] || len(native) == 0 || native[0] != '[' {
 			continue
 		}
-		// Chat runs over /v1/chat/completions, which the platform serves natively or by
-		// conversion wherever "openai" is supported.
+		var natives []string
+		_ = json.Unmarshal(native, &natives)
+		b := chat(m.ID)
 		for _, t := range m.SupportedEndpointTypes {
-			if t == "openai" {
-				models = append(models, chat(m.ID))
-				break
+			w := map[string]llm.Wire{"openai": llm.Chat, "openai-response": llm.Responses, "anthropic": llm.Messages, "gemini": llm.Gemini}[t]
+			if w != "" {
+				b.TextCatalog = append(b.TextCatalog, llm.Route{Wire: w, Native: slices.Contains(natives, t), Stream: "unknown"})
 			}
+		}
+		if len(b.TextCatalog) > 0 {
+			models = append(models, b)
 		}
 	}
 	return sortModels(models), nil

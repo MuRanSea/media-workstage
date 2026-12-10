@@ -1106,13 +1106,28 @@ func (a *HeighlinerAdapter) DownloadAsset(ctx context.Context, remoteURL string,
 	if err != nil {
 		return fmt.Errorf("failed to create download request: %w", err)
 	}
-	resp, err := downloadClient(a.client).Do(req)
+	// Artifact URLs are bearer capabilities. Do not forward cookies or a signed referrer
+	// to a second origin authorized only by the response's Location header.
+	client := *downloadClient(a.client)
+	client.Jar = nil
+	previous := client.CheckRedirect
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 5 || next.URL.User != nil || next.URL.Scheme != req.URL.Scheme || !strings.EqualFold(next.URL.Host, req.URL.Host) {
+			return http.ErrUseLastResponse
+		}
+		next.Header.Del("Referer")
+		if previous != nil {
+			return previous(next, via)
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to download %s: %w", remoteURL, err)
+		return errors.New("artifact download request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("asset download returned HTTP %d for %s", resp.StatusCode, remoteURL)
+		return fmt.Errorf("asset download returned HTTP %d", resp.StatusCode)
 	}
 	file, err := os.CreateTemp(filepath.Dir(targetLocalPath), ".partial-*")
 	if err != nil {

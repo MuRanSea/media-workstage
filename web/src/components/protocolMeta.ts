@@ -145,6 +145,18 @@ export const PROTOCOL_META: Record<Protocol, ProtocolMeta> = {
     runs3d: true,
     extraFields: [{ key: 'callback_url', label: 'HTTPS 回调地址（可选）', placeholder: '公网接收端需另行配置转发至 /api/media/callbacks/<服务商ID>' }],
   },
+  link42: {
+    label: 'LINK42',
+    title: 'LINK42 接入协议',
+    subtitle: '文本 /v1/chat/completions • 异步生图 • 视频 /v1/videos',
+    icon: WandSparkles,
+    accent: { text: 'text-violet-400', key: 'text-violet-300', focus: 'focus:border-violet-500' },
+    baseUrlPlaceholder: 'https://www.link42.ai',
+    keyLabel: 'API Key',
+    keyPlaceholder: '请输入 LINK42 API Key',
+    hint: 'Base URL 填站点根地址，不要带 /v1。获取模型会保存每个模型的分辨率、比例和参考上限，模型广场更新后重新获取即可。',
+    adapterReady: true,
+  },
 };
 
 /**
@@ -161,4 +173,5 @@ export const CREATABLE_PROTOCOLS: Protocol[] = [
   'ark',
   'minimax',
   'midjourney',
+  'link42',
 ];

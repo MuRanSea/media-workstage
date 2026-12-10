@@ -1,11 +1,13 @@
+import { invalidChoice, oldChoice, resolveView } from '../services/textRuns.ts';
+import { TextRunsContext, useRunText } from './useRunText.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type CanvasSection, type ResultActionDto, type SpatialCard } from '../types/canvas.ts';
 import { SpatialCanvas } from './SpatialCanvas.tsx';
 import { ProjectSwitcher } from './ProjectSwitcher.tsx';
 import {
   apiCreateTask,
-  apiGenerateText,
   apiGetTask,
+  apiUploadLink42Asset,
   getBufferedTaskEvent,
   subscribeTaskEvents,
 } from '../services/api.ts';
@@ -20,6 +22,8 @@ import { compileCardVideoPayload } from '../engine/videoCompiler.ts';
 import { compileFinalizePayload, compileHeighliner3DPayload } from '../engine/heighlinerCompiler.ts';
 import { withEffectivePrompt } from '../engine/connections.ts';
 import { compileTextPayload } from '../engine/textCompiler.ts';
+import { link42PendingUploads, rememberLink42Asset } from '../engine/link42.ts';
+import { protocolOf } from '../engine/providers.ts';
 import { MISSING_PROVIDER_HINT, isProviderMissing } from '../engine/channelModels.ts';
 import { useChannels } from '../services/channels.ts';
 import {
@@ -31,11 +35,10 @@ import {
   updateTaskBilling,
   settleTextRun,
   type HeightOf,
-  type TextRunOutcome,
 } from '../engine/resultCards.ts';
 import { compileActionPayload, compileDescribePayload, findDescribeProvider, isMidjourney } from '../engine/midjourney.ts';
 import { isHeighliner } from '../engine/capability.ts';
-import type { BackendTaskResponse, GenerateTextPayload } from '../services/api.ts';
+import type { BackendTaskResponse } from '../services/api.ts';
 import { cardsAwaitingTask, normalizeCards, normalizeViewport, restoredAwaitingTask } from '../engine/projectDoc.ts';
 import { setActiveProjectId } from '../engine/assetPaths.ts';
 import { useAutosave } from '../engine/useAutosave.ts';
@@ -73,7 +76,7 @@ export function CanvasPage({ projectId }: { projectId: string }) {
       </div>
     );
   }
-  return <ProjectCanvas doc={doc} />;
+  return <ProjectCanvas key={doc.id} doc={doc} />;
 }
 
 function ProjectCanvas({ doc }: { doc: ProjectDocument }) {
@@ -120,8 +123,7 @@ function ProjectCanvas({ doc }: { doc: ProjectDocument }) {
     setSubmittingIds(new Set(submittingRef.current));
   };
 
-  // Prompt-assistant requests in flight per generation card. Text runs are synchronous
-  // and have no placeholder card, so the count lives here and is never saved.
+  // Counts include the interval before the provider has accepted the run.
   const [textRuns, setTextRuns] = useState<ReadonlyMap<string, number>>(() => new Map());
   const countTextRun = (cardId: string, delta: number) =>
     setTextRuns((prev) => {
@@ -201,23 +203,33 @@ function ProjectCanvas({ doc }: { doc: ProjectDocument }) {
     }
   };
 
-  /** Runs a prompt-assistant generation card once; each returned text becomes its own result card. */
-  const runTextGeneration = async (card: SpatialCard) => {
-    const settle = (outcome: TextRunOutcome) =>
-      setCards((prev) => settleTextRun(prev, card, outcome, measuredHeight));
-    let payload: GenerateTextPayload;
-    try {
-      // A linked text card supplies the prompt; connected images go along.
-      payload = compileTextPayload(card, cards);
-    } catch (err) {
-      return settle({ error: (err as Error).message });
+  const prepareLink42 = async (card: SpatialCard, source: SpatialCard[]): Promise<SpatialCard[]> => {
+    if (protocolOf(card.provider) !== 'link42' || !card.provider || !projectId) return source;
+    let next = source;
+    for (const item of link42PendingUploads(card, next)) {
+      const reference = await apiUploadLink42Asset(card.provider, { project_id: projectId, local_path: item.localPath, kind: item.kind });
+      next = rememberLink42Asset(next, item.cardId, card.provider, reference);
     }
+    if (next !== source) setCards(next);
+    return next;
+  };
+
+  const textRuntime = useRunText(cards, setCards, measuredHeight);
+  const runTextGeneration = async (card: SpatialCard) => {
     countTextRun(card.id, 1);
     try {
-      const { text } = await apiGenerateText({ ...payload, project_id: projectId });
-      settle({ text });
+      const ready = await prepareLink42(card, cards);
+      const current = ready.find((c) => c.id === card.id) ?? card;
+      const payload = compileTextPayload(current, ready);
+      const channel = providers.find(p => p.id === card.provider);
+      const choice = payload.text_options ?? oldChoice;
+      const actual = resolveView(channel?.text_routes?.[card.model] ?? [], choice, channel?.protocol, !!payload.images?.length);
+      const invalid = invalidChoice(choice, actual.route);
+      if (invalid) throw new Error(invalid);
+      await textRuntime.run(card, { ...payload, project_id: projectId }, actual.mode === 'buffered');
     } catch (err) {
-      settle({ error: (err as Error).message || '文本生成失败' });
+      const error = (err as Error).message || '文本生成失败';
+      setCards(prev => settleTextRun(prev, card, { error }, measuredHeight));
     } finally {
       countTextRun(card.id, -1);
     }
@@ -247,7 +259,9 @@ function ProjectCanvas({ doc }: { doc: ProjectDocument }) {
       setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, errorMessage } : c)));
     try {
       // A connected text card supplies the prompt.
-      const submitted = withEffectivePrompt(card, cards);
+      const ready = await prepareLink42(card, cards);
+      const current = ready.find((c) => c.id === card.id) ?? card;
+      const submitted = withEffectivePrompt(current, ready);
       // A Midjourney Blend mixes its images and needs no prompt; a 3D card may run from images alone.
       const blending = isMidjourney(submitted) && submitted.mjOperation === 'blend';
       // Heighliner image validation is in its compiler: automatic decomposition can be promptless.
@@ -257,10 +271,10 @@ function ProjectCanvas({ doc }: { doc: ProjectDocument }) {
       }
       const payload =
         submitted.type === 'video'
-          ? compileCardVideoPayload(submitted, cards)
+          ? compileCardVideoPayload(submitted, ready)
           : submitted.type === '3d'
-            ? compileHeighliner3DPayload(submitted, cards)
-            : compileCardImagePayload(submitted, cards);
+            ? compileHeighliner3DPayload(submitted, ready)
+            : compileCardImagePayload(submitted, ready);
       const accepted = await apiCreateTask({ ...payload, project_id: projectId });
       setCards((prev) =>
         addPendingResult(prev, submitted, accepted, measuredHeight).map((c) =>
@@ -337,6 +351,7 @@ function ProjectCanvas({ doc }: { doc: ProjectDocument }) {
     });
 
   return (
+    <TextRunsContext.Provider value={textRuntime.store}>
     <CardMetricsContext.Provider value={metrics}>
     <SpatialCanvas
       cards={cards}
@@ -365,5 +380,6 @@ function ProjectCanvas({ doc }: { doc: ProjectDocument }) {
       }
     />
     </CardMetricsContext.Provider>
+    </TextRunsContext.Provider>
   );
 }

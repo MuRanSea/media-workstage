@@ -5,6 +5,7 @@ import { refTag } from './refTags.ts';
 import { mediaKindOf, sendsUploadedCopy, uploadReference } from './uploadRefs.ts';
 import type { Protocol } from '../services/api.ts';
 import { compileHeighlinerVideoPayload } from './heighlinerCompiler.ts';
+import { compileLink42VideoPayload } from './link42.ts';
 
 export interface VideoCompilationInput {
   card: SpatialCard;
@@ -115,6 +116,7 @@ export function compileVideoTaskPayload(
   const provider = card.provider ?? inferVideoProvider(card.model);
   const protocol = protocolOf(provider);
   if (protocol === 'heighliner') return compileHeighlinerVideoPayload(card, allCards);
+  if (protocol === 'link42') return compileLink42VideoPayload(card, allCards);
   const isMiniMax = protocol === 'minimax';
 
   const mode: VideoTaskMode = card.mode ?? 'all_modal';

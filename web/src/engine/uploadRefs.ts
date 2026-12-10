@@ -45,7 +45,7 @@ export function supportsAssetId(protocol: Protocol): boolean {
 
 /** Protocols whose adapter uploads a referenced project file itself, so any saved file can go. */
 export function uploadsLocalFiles(protocol: Protocol): boolean {
-  return protocol === 'heighliner';
+  return protocol === 'heighliner' || protocol === 'link42';
 }
 
 function assetProblem(card: SpatialCard): string {

@@ -1,3 +1,4 @@
+import { useCardTextRuns } from '../useRunText.ts';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, FileText, Link2, Loader2, Sparkles } from 'lucide-react';
 import { MISSING_PROVIDER_HINT, buildProviderGroups, findModelOption, isProviderMissing } from '../../engine/channelModels.ts';
@@ -44,6 +45,13 @@ export const TextCardView: React.FC<TextCardViewProps> = ({
   onUnlinkPrompt,
 }) => {
   const [copied, setCopied] = useState(false);
+  const liveRuns = useCardTextRuns(card.id);
+  const live = liveRuns.find(r => r.id === card.id);
+  const stopButtons = liveRuns.filter(r => r.id === card.id || !r.accepted).map((r, i) => (
+    <button key={r.id} type="button" className="text-xs text-amber-300" onClick={() => r.controller.abort()}>
+      {r.phase} · 停止{liveRuns.length > 1 ? ` #${i + 1}` : ''}
+    </button>
+  ));
   const channels = useChannels();
   const providerGroups = useMemo(() => buildProviderGroups(channels, 'text'), [channels]);
   const preset = getTextPreset(card.textPreset);
@@ -62,7 +70,7 @@ export const TextCardView: React.FC<TextCardViewProps> = ({
 
   const copyOutput = async () => {
     try {
-      await navigator.clipboard.writeText(card.textOutput ?? '');
+      await navigator.clipboard.writeText(live?.text ?? card.textOutput ?? '');
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -101,11 +109,11 @@ export const TextCardView: React.FC<TextCardViewProps> = ({
   const outputEditor = (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-[11px] text-slate-500">
-        <span>生成的文本（可修改，不影响生成卡）</span>
+        <span>{card.textRunId && card.status !== 'succeeded' ? '已接收的正文（只读）' : '生成的文本（可修改，不影响生成卡）'}</span>
         <button
           type="button"
           onClick={copyOutput}
-          disabled={!card.textOutput}
+          disabled={!(live?.text || card.textOutput)}
           className="flex items-center gap-0.5 hover:text-slate-200 disabled:opacity-40"
         >
           {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
@@ -116,7 +124,8 @@ export const TextCardView: React.FC<TextCardViewProps> = ({
         accent="emerald"
         minRows={4}
         maxRows={10}
-        value={card.textOutput ?? ''}
+        value={live?.text ?? card.textOutput ?? ''}
+        readOnly={!!card.textRunId && card.status !== 'succeeded'}
         onChange={(e) => onUpdateCard(card.id, { textOutput: e.target.value })}
         placeholder="生成的文本会显示在这里"
         className="border-emerald-900/60 text-emerald-50"
@@ -139,7 +148,8 @@ export const TextCardView: React.FC<TextCardViewProps> = ({
           model={describing ? 'Midjourney 反推' : snapshotPreset.label}
           spec={findModelOption(providerGroups, card.snapshot?.provider ?? provider, card.snapshot?.model ?? card.model)?.label ?? card.snapshot?.model ?? card.model}
         />
-        {pending ? (
+        {stopButtons}
+        {pending && describing ? (
           <div className="flex items-center justify-center gap-2 rounded-xl border border-emerald-900/60 bg-emerald-950/20 py-6 text-xs text-emerald-200/80">
             <Loader2 className="w-3.5 h-3.5 animate-spin" /> 正在反推提示词…
           </div>
@@ -194,6 +204,7 @@ export const TextCardView: React.FC<TextCardViewProps> = ({
         )}
       </div>
       {card.errorMessage && <ErrorBox message={card.errorMessage} />}
+      {stopButtons}
       {/* Runs may overlap: each one adds its own result card. */}
       <Button
         variant="primary"

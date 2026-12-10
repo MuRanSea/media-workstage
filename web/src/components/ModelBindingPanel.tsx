@@ -1,3 +1,4 @@
+import {TextBindingOptions} from './TextBindingOptions.tsx';
 import React, { useMemo, useState } from 'react';
 import { Boxes, CheckSquare, Loader2, Plus, Search, Square, X, DownloadCloud } from 'lucide-react';
 import {
@@ -184,6 +185,7 @@ export const ModelBindingPanel: React.FC<ModelBindingPanelProps> = ({
         </button>
       </div>
 
+      <TextBindingOptions models={models} onChange={onChange}/>
       {/* Bound model chips */}
       {models.length === 0 ? (
         <div className="text-[11px] text-slate-500">

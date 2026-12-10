@@ -4,6 +4,7 @@ import { protocolOf } from './providers.ts';
 import { MJ_MAX_REFERENCES, MJ_MIN_BLEND_IMAGES, midjourneyReferences } from './midjourney.ts';
 import { isSeedreamProOrFlash, seedreamMaxReferences } from './cardParams.ts';
 import { compileHeighlinerImagePayload } from './heighlinerCompiler.ts';
+import { compileLink42ImagePayload } from './link42.ts';
 
 export interface ImageCompilationInput {
   /** Provider running the model; defaults to 'ark'. Ark-protocol providers get Seedream rules. */
@@ -163,6 +164,7 @@ function compileChannelImagePayload(provider: ProviderId, input: ImageCompilatio
  * Convenience helper to compile directly from a SpatialCard.
  */
 export function compileCardImagePayload(card: SpatialCard, allCards: SpatialCard[] = []): CreateTaskPayload {
+  if (protocolOf(card.provider) === 'link42') return compileLink42ImagePayload(card, allCards);
   if (card.imageMode === 'layer_decomp' && protocolOf(card.provider ?? 'ark') === 'ark' && (card.references?.length ?? 0) !== 1) {
     throw new Error('拆分图层需要连入一张图片');
   }

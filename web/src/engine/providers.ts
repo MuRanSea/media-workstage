@@ -1,4 +1,4 @@
-import type { CapabilityDescriptor, Protocol, ProviderConfigItem, ProviderId } from '../services/api.ts';
+import type { CapabilityDescriptor, Link42Catalog, Protocol, ProviderConfigItem, ProviderId } from '../services/api.ts';
 import { documentedCapability } from './heighlinerRules.ts';
 
 /**
@@ -17,11 +17,14 @@ const PRESETS: Record<string, { protocol: Protocol; name: string }> = {
   openai: { protocol: 'openai_compatible', name: 'OpenAI' },
   anthropic: { protocol: 'anthropic', name: 'Anthropic' },
   apimart: { protocol: 'apimart', name: 'APIMart' },
+  link42: { protocol: 'link42', name: 'LINK42' },
 };
 
 let known = new Map<ProviderId, { protocol: Protocol; name: string }>(Object.entries(PRESETS));
 /** Capability descriptors of bound models (Heighliner), keyed by provider + model ID. */
 let capabilities = new Map<string, CapabilityDescriptor>();
+/** LINK42 plaza specs (image_options / video_options), keyed by provider + model ID. */
+let link42Catalogs = new Map<string, Link42Catalog>();
 const capKey = (provider: ProviderId, model: string) => `${provider}\u0000${model}`;
 /** 3D models of configured Heighliner providers, in config order: new 3D cards start on the first. */
 let models3d: { provider: ProviderId; model: string }[] = [];
@@ -30,11 +33,13 @@ let models3d: { provider: ProviderId; model: string }[] = [];
 export function rememberProviders(providers: ProviderConfigItem[]): void {
   known = new Map(Object.entries(PRESETS));
   capabilities = new Map();
+  link42Catalogs = new Map();
   models3d = [];
   for (const p of providers) {
     known.set(p.id, { protocol: p.protocol, name: p.name });
     for (const m of p.models) {
-      if (m.capability) capabilities.set(capKey(p.id, m.id), documentedCapability(m.capability));
+      if (p.protocol === 'link42' && m.capability) link42Catalogs.set(capKey(p.id, m.id), m.capability as Link42Catalog);
+      else if (m.capability) capabilities.set(capKey(p.id, m.id), documentedCapability(m.capability as CapabilityDescriptor));
       if (m.type === '3d' && p.protocol === 'heighliner' && p.is_configured) models3d.push({ provider: p.id, model: m.id });
     }
   }
@@ -46,6 +51,11 @@ export function default3DModel(): { provider: ProviderId; model: string } | unde
 }
 
 /** The capability descriptor the gateway published for a bound model, if any. */
+/** Plaza specs saved when a LINK42 model list was fetched. */
+export function link42CatalogOf(provider: ProviderId | undefined, model: string): Link42Catalog | undefined {
+  return provider === undefined ? undefined : link42Catalogs.get(capKey(provider, model));
+}
+
 export function capabilityOf(provider: ProviderId | undefined, model: string): CapabilityDescriptor | undefined {
   return provider === undefined ? undefined : capabilities.get(capKey(provider, model));
 }

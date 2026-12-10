@@ -365,7 +365,7 @@ func TestServer_ConfigEndpoints_MaskingAndPersistence(t *testing.T) {
 	for _, p := range configResp.Providers {
 		ids = append(ids, p["id"])
 	}
-	assert.Equal(t, []interface{}{"ark", "minimax", "kling", "midjourney", "google", "openai", "anthropic", "apimart"}, ids)
+	assert.Equal(t, []interface{}{"ark", "minimax", "kling", "midjourney", "google", "openai", "anthropic", "apimart", "link42"}, ids)
 
 	// 2. POST /api/config -> test Cross-Origin rejection (403 Forbidden)
 	maliciousPayload := map[string]interface{}{
