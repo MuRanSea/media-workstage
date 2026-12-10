@@ -131,6 +131,8 @@ func NewProviderAdapter(protocol model.Protocol, providerID, baseURL, apiKey str
 		return NewHeighlinerAdapter(cfg), true
 	case model.ProtocolKling:
 		return NewKlingAdapter(cfg), true
+	case model.ProtocolLink42:
+		return NewLink42Adapter(cfg), true
 	}
 	return nil, false
 }

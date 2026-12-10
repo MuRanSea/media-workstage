@@ -1,3 +1,4 @@
+import { newChoice } from '../services/textRuns.ts';
 import type { CardType, SpatialCard, UploadKind } from '../types/canvas.ts';
 import type { Point } from './matrix.ts';
 import { refNoun } from './refTags.ts';
@@ -92,7 +93,7 @@ export function createCard(type: CardType, at: Point, cards: SpatialCard[], medi
     const first = default3DModel();
     return { ...common, provider: first?.provider, model: first?.model ?? '', references: [] };
   }
-  return { ...common, model: '', textPreset: 'image_prompt', textOutput: '' };
+  return { ...common, model: '', textPreset: 'image_prompt', textOutput: '', textOptions: { ...newChoice } };
 }
 
 /** Default titles carry the tag number ("图片 3"); copies renumber those and mark custom ones. */

@@ -17,6 +17,7 @@ import type { ModelOption } from './channelModels.ts';
 import { capabilityOf, protocolOf } from './providers.ts';
 import { withoutRefTag } from './refTags.ts';
 import { inferVideoProvider } from './videoCompiler.ts';
+import { link42ImageRefLimit, link42ImageSpec, link42ModePatch, link42RefCaps, link42VideoDef, link42VideoModelPatch } from './link42.ts';
 import { MJ_MAX_REFERENCES } from './midjourney.ts';
 import {
   activeCapability,
@@ -54,6 +55,24 @@ export function imageModelPatch(card: SpatialCard, option: ModelOption): Partial
       mjOperation: undefined,
       ...capValuesPatch(cap, card),
       ...fitReferences(card, slotLimit(cap, 'reference', 'image')),
+    };
+  }
+  if (option.protocol === 'link42') {
+    const rules = link42ImageSpec(option.provider, option.id);
+    return {
+      provider: option.provider,
+      model: option.id,
+      imageTier: rules.defaultTier,
+      imageRatioPreset: rules.ratios[0] as SpatialCard['imageRatioPreset'],
+      imageCount: 1,
+      imageMode: 'single',
+      sizeMode: 'tier',
+      background: 'opaque',
+      imageFormat: 'jpeg',
+      imageResponseFormat: 'url',
+      mjSpeed: undefined,
+      mjOperation: undefined,
+      ...fitReferences(card, link42ImageRefLimit(option.provider, option.id, 1)),
     };
   }
   if (option.protocol === 'ark') {
@@ -113,6 +132,10 @@ export function imageReferenceLimit(card: SpatialCard): number {
   if (protocol === 'ark') return card.imageMode === 'layer_decomp' ? 1 : seedreamMaxReferences(card.model);
   if (protocol === 'midjourney') return MJ_MAX_REFERENCES;
   if (protocol === 'heighliner') return slotLimit(cardCapability(card), 'reference', 'image');
+  if (protocol === 'link42') {
+    const outputs = card.imageMode === 'sequential' ? card.imageCount ?? 1 : 1;
+    return link42ImageRefLimit(card.provider, card.model, outputs);
+  }
   return 0;
 }
 
@@ -136,6 +159,7 @@ export function imageSizeSummary(card: SpatialCard): string {
     const parts = [card.mjOperation === 'blend' ? 'Blend' : '', ratio, card.mjSpeed ? MJ_SPEED_LABELS[card.mjSpeed] : ''];
     return parts.filter(Boolean).join(' · ');
   }
+  if (protocol === 'link42') return `${card.imageTier ?? '2K'} · ${ratio}`;
   if (protocol !== 'ark') return `${card.imageResolution ?? '2K'} · ${ratio}`;
   if (card.sizeMode === 'custom_pixels') return card.customPixels ?? '';
   const def = IMAGE_MODELS.find((m) => m.id === card.model) ?? IMAGE_MODELS[0];
@@ -190,11 +214,16 @@ export function previewAspect(card: SpatialCard): number | undefined {
 export function videoModelDef(card: SpatialCard): VideoModelDef {
   const protocol = protocolOf(card.provider ?? inferVideoProvider(card.model));
   if (protocol === 'heighliner') return capVideoDef(cardCapability(card), card.model);
+  if (protocol === 'link42') return link42VideoDef(card.model, card.provider);
   return resolveVideoModelDef(protocol, card.model);
 }
 
 /** How many connected references a video card takes in `mode` (images and videos together). */
 export function referenceCapacity(card: SpatialCard, mode: VideoTaskMode = card.mode ?? 'all_modal'): number {
+  if (protocolOf(card.provider) === 'link42') {
+    const caps = link42RefCaps(card.model, mode, card.provider);
+    return caps.images + caps.videos + caps.audio;
+  }
   if (protocolOf(card.provider) === 'heighliner') {
     const cap = cardCapability(card);
     return capReferenceLimit(cap, mode, 'image') + capReferenceLimit(cap, mode, 'video');
@@ -254,6 +283,7 @@ export function videoModePatch(
   maxRefs: number,
   ratio = card.ratio
 ): Partial<SpatialCard> {
+  if (protocolOf(card.provider) === 'link42') return link42ModePatch(card, mode);
   if (protocolOf(card.provider) === 'heighliner') return capModePatch(card, cardCapability(card), mode);
   let references = (card.references ?? []).filter((r) => r.role !== 'reference_audio').slice(0, maxRefs);
   let nextRatio = ratio;
@@ -276,6 +306,7 @@ export function videoModePatch(
  * supports, and moves to a mode it accepts (keeping attached images as frames when possible).
  */
 export function videoModelPatch(card: SpatialCard, option: ModelOption): Partial<SpatialCard> {
+  if (option.protocol === 'link42') return link42VideoModelPatch(card, option.provider, option.id);
   if (option.protocol === 'heighliner') return capVideoModelPatch(card, option);
   const def = resolveVideoModelDef(option.protocol, option.id);
   const current = card.mode ?? 'all_modal';
@@ -347,6 +378,12 @@ export function videoSpecSummary(card: SpatialCard): string {
 }
 
 export const VIDEO_MODE_LABELS: Record<VideoTaskMode, { label: string; hint: string }> = {
+  link42_frames: { label: '文生/首尾帧', hint: '没有参考视频。不连图是文生；第 1 张是首帧，第 2 张是尾帧' },
+  link42_reference: { label: '参考创作', hint: '至少一段参考视频，连入的图作为参考图' },
+  link42_edit: { label: '编辑', hint: '至少一段参考视频。Seedance 2.5 使用智能时长，比例跟随源视频' },
+  link42_extend: { label: '延长', hint: '至少一段参考视频，向后延长' },
+  link42_plain: { label: '提示词', hint: '这个模型只接受提示词' },
+  link42_v1: { label: '文生', hint: 'Seedance 1.x：时长和分辨率写进提示词' },
   all_modal: { label: '多图参考', hint: '引用多张图片，在提示词里用 @图N 说明各自用途' },
   first_last_frame: { label: '首尾帧', hint: '第 1 张作为首帧，第 2 张（可选）作为尾帧，比例跟随首帧' },
   text_to_video: { label: '纯文字', hint: '只根据提示词生成，不使用参考图' },

@@ -27,6 +27,11 @@ const PARAM_LABELS: Record<string, string> = {
   generateAudio: '生成音频',
   sampleMode: '样片',
   textPreset: '预设',
+  textProtocol: '实际调用协议',
+  textMode: '实际返回方式',
+  textSelection: '协议选择',
+  textThinking: '思考设置',
+  textRequestId: '服务商请求 ID',
   mjSpeed: '速度',
   mjOperation: 'Midjourney',
 };

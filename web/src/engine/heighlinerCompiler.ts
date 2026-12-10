@@ -38,6 +38,12 @@ const MODE_LABELS: Record<VideoTaskMode, string> = {
   text_to_video: '纯文字',
   video_edit: '视频编辑',
   motion_control: '动作控制',
+  link42_frames: '文生/首尾帧',
+  link42_reference: '参考创作',
+  link42_edit: '编辑',
+  link42_extend: '延长',
+  link42_plain: '提示词',
+  link42_v1: '文生',
 };
 
 const SLOT_LABELS: Record<string, string> = {

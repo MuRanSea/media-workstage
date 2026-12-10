@@ -39,7 +39,11 @@ export function normalizeCards(raw: unknown): SpatialCard[] {
     )
     .map((c) => {
       let card = c;
-      if (!card.taskId && (card.status === 'queued' || card.status === 'running')) card = { ...card, status: 'idle', progress: 0 };
+      if (!card.taskId && (card.status === 'queued' || card.status === 'running')) {
+        card = card.textRunId
+          ? { ...card, status: 'failed', errorMessage: '未完成 · 运行已中断' }
+          : { ...card, status: 'idle', progress: 0 };
+      }
       if (LEGACY_PLACEHOLDER_PROMPTS.has(card.prompt)) card = { ...card, prompt: '' };
       return card;
     });

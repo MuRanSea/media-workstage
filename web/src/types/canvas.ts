@@ -1,3 +1,4 @@
+import type { Choice } from '../services/textRuns.ts';
 import type { Protocol, ProviderId } from '../services/api.ts';
 
 export type CardType = 'image' | 'video' | 'text' | 'upload' | '3d';
@@ -8,7 +9,18 @@ export type AssetStatus = 'Processing' | 'Active' | 'Failed';
 export type TextPreset = 'image_prompt' | 'video_prompt' | 'free';
 
 /** `video_edit` (Heighliner, Kling Omni): rewrite one source video from the prompt, with up to four reference images. */
-export type VideoTaskMode = 'all_modal' | 'first_last_frame' | 'text_to_video' | 'video_edit' | 'motion_control';
+export type VideoTaskMode =
+  | 'all_modal'
+  | 'first_last_frame'
+  | 'text_to_video'
+  | 'video_edit'
+  | 'motion_control'
+  | 'link42_frames'
+  | 'link42_reference'
+  | 'link42_edit'
+  | 'link42_extend'
+  | 'link42_plain'
+  | 'link42_v1';
 export type ImageTaskMode = 'single' | 'layer_decomp' | 'sequential';
 export type CanvasTool = 'select' | 'hand';
 export type MjSpeed = 'FAST' | 'RELAX' | 'TURBO';
@@ -170,6 +182,8 @@ export interface SpatialCard {
   // Text card (LLM) fields: prompt is the user's idea, textOutput the model's answer
   textPreset?: TextPreset;
   textOutput?: string;
+  textOptions?: Choice;
+  textRunId?: string;
 
   // UI folding & tab state
   isExpanded?: boolean;
@@ -215,9 +229,15 @@ export interface SpatialCard {
   imageMode?: ImageTaskMode;
   sizeMode?: 'tier' | 'custom_pixels';
   imageTier?: string;
-  imageRatioPreset?: '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '3:2' | '2:3' | '21:9';
+  /** LINK42 group size. 1 is one image. */
+  imageCount?: number;
+  /** LINK42 asset:// references remembered per provider id. */
+  link42Assets?: Record<string, string>;
+  imageRatioPreset?: '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '3:2' | '2:3' | '21:9' | '智能';
   customPixels?: string;
   imageFormat?: 'jpeg' | 'png';
+  /** LINK42 image response: a URL, or base64 in the task result. */
+  imageResponseFormat?: 'url' | 'b64_json';
   watermark?: boolean;
   background?: 'opaque' | 'transparent';
   seedImage?: number;
@@ -235,15 +255,19 @@ export interface VideoModelDef {
   supportsAudio: boolean;
   supportsMov: boolean;
   maxRefs: number;
-  /** Reference audios the model takes in multi-reference mode (Ark asset library); none when omitted. */
+  /** Reference audios the model takes in multi-reference mode; none when omitted. */
   maxAudioRefs?: number;
-  /** Task modes the model accepts; the first three (not video_edit) when omitted. */
+  /** The catalog says this video model accepts a visible watermark switch. */
+  supportsWatermark?: boolean;
+  /** Task modes the model accepts; the first three when omitted. An empty list means no mode control. */
   modes?: VideoTaskMode[];
 }
 
-/** Whether a model definition takes `mode`; video editing is only ever a declared mode. */
+const STANDARD_VIDEO_MODES: VideoTaskMode[] = ['all_modal', 'first_last_frame', 'text_to_video'];
+
+/** Whether a model definition takes `mode`. Omitted modes are the original three. */
 export function supportsVideoMode(def: Pick<VideoModelDef, 'modes'>, mode: VideoTaskMode): boolean {
-  return def.modes ? def.modes.includes(mode) : mode !== 'video_edit' && mode !== 'motion_control';
+  return (def.modes ?? STANDARD_VIDEO_MODES).includes(mode);
 }
 
 export interface ImageModelDef {

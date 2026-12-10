@@ -43,6 +43,21 @@ pub struct Paths {
 
 impl Paths {
     pub fn resolve(app: &AppHandle) -> tauri::Result<Self> {
+        // A process-scoped profile lets desktop acceptance run without opening the user's database.
+        if let Some(value) = std::env::var_os("MEDIA_WORKSTAGE_PROFILE_DIR") {
+            let root = PathBuf::from(value);
+            if !root.is_absolute() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "MEDIA_WORKSTAGE_PROFILE_DIR must be absolute",
+                ).into());
+            }
+            return Ok(Self {
+                settings_file: root.join("settings.json"),
+                default_projects: root.join("projects"),
+                default_data: root,
+            });
+        }
         let default_data = app.path().local_data_dir()?.join("media-workstage");
         Ok(Self {
             settings_file: default_data.join("settings.json"),

@@ -1,3 +1,4 @@
+import { readTextEvents, type TextEvent, type Route, type Choice, type Override, type Wire } from './textRuns.ts';
 import type { ResultActionDto, TaskAssetDto } from '../types/canvas.ts';
 
 export interface CreateTaskPayload {
@@ -68,18 +69,71 @@ export type Protocol =
   | 'openai_compatible'
   | 'anthropic'
   | 'apimart'
-  | 'heighliner';
+  | 'heighliner'
+  | 'link42';
 
 export type ModelType = 'image' | 'video' | '3d' | 'chat' | 'audio' | 'other';
 
 export interface BoundModel {
+  text_catalog?: Route[];
+  text_overrides?: Partial<Record<Wire, Override>>;
   id: string;
   type: ModelType;
   /**
    * The model's capability descriptor as the gateway's catalog gave it (Heighliner only);
    * saved with the binding when models are fetched, never sent back.
    */
-  capability?: CapabilityDescriptor;
+  capability?: CapabilityDescriptor | Link42Catalog;
+}
+
+/** Specs GET /v1/models publishes for one LINK42 model. Cards offer these, not a handwritten family table. */
+export interface Link42ImageOptions {
+  sizes: string[];
+  aspect_ratios?: string[];
+  default_size?: string;
+  max_images?: number;
+  allow_custom_size?: boolean;
+  min_pixels?: number;
+  max_pixels?: number;
+  allow_sequential?: boolean;
+  allow_layer_decomposition?: boolean;
+}
+
+export interface Link42VideoOptions {
+  duration_min?: number;
+  duration_max?: number;
+  duration_default?: number;
+  resolutions?: string[];
+  ratios?: string[];
+  resolution_default?: string;
+  ratio_default?: string;
+  smart_duration?: boolean;
+  output_formats?: string[];
+  first_frame_adaptive_only?: boolean;
+  last_frame?: boolean;
+  standalone_last_frame?: boolean;
+  edit_adaptive_duration?: boolean;
+  extend_video_only?: boolean;
+  watermark?: boolean;
+  prompt_max_chars?: number;
+  prompt_optional_with_media?: boolean;
+  combined_seconds_max?: number;
+  reference_limits?: {
+    images_max?: number;
+    videos_max?: number;
+    audio_max?: number;
+    total_max?: number;
+    video_seconds_max?: number;
+    audio_seconds_max?: number;
+    audio_only?: boolean;
+    modes?: Array<'reference' | 'edit' | 'extend'>;
+  };
+}
+
+export interface Link42Catalog {
+  capabilities?: { audio?: boolean; video?: boolean };
+  image_options?: Link42ImageOptions;
+  video_options?: Link42VideoOptions;
 }
 
 /** One field of a capability descriptor's `parameters` or `provider_options_schema`. */
@@ -138,6 +192,7 @@ export interface CapabilityDescriptor {
 }
 
 export interface ProviderConfigItem {
+  text_routes?: Record<string, Route[]>;
   id: ProviderId;
   /** Display name, unique across providers. */
   name: string;
@@ -200,6 +255,23 @@ export interface TestConfigResponse {
 /**
  * Creates a media generation task via POST /api/tasks.
  */
+/** Uploads one project file with a LINK42 provider's key. Returns asset://id. */
+export async function apiUploadLink42Asset(
+  provider: ProviderId,
+  body: { project_id: string; local_path: string; kind: 'image' | 'video' | 'audio' }
+): Promise<string> {
+  const resp = await fetch(`/api/providers/${encodeURIComponent(provider)}/link42/assets`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await resp.text();
+  const data = text ? (JSON.parse(text) as { reference?: string; error?: string }) : {};
+  if (!resp.ok) throw new Error(data.error || `上传素材失败 (${resp.status})`);
+  if (!data.reference) throw new Error('LINK42 没有返回素材引用');
+  return data.reference;
+}
+
 export async function apiCreateTask(payload: CreateTaskPayload): Promise<BackendTaskResponse> {
   const resp = await fetch('/api/tasks', {
     method: 'POST',
@@ -358,6 +430,7 @@ export interface TextImage {
 }
 
 export interface GenerateTextPayload {
+  text_options?: Choice;
   project_id?: string;
   provider: ProviderId;
   model: string;
@@ -385,6 +458,15 @@ export async function apiGenerateText(payload: GenerateTextPayload): Promise<{ t
   }
 
   return resp.json();
+}
+
+/** Local events are also used for a single buffered upstream response. */
+export async function apiRunText(payload: GenerateTextPayload, signal: AbortSignal, receive: (e: TextEvent) => void) {
+  const resp = await fetch('/api/llm/generate', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(payload), signal,
+  });
+  await readTextEvents(resp, receive);
 }
 
 const recentTaskEvents = new Map<string, { eventType: string; task: BackendTaskResponse }>();

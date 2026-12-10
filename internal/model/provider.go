@@ -16,4 +16,7 @@ const (
 	// ProtocolHeighliner is the Heighliner gateway's media platform protocol (/media/v1)
 	// plus its Chat Completions entry, configured with the gateway's root address.
 	ProtocolHeighliner Protocol = "heighliner"
+	// ProtocolLink42 is LINK42's own protocol: Chat Completions, async Images, and Videos,
+	// configured with the site root. See ADR 0013.
+	ProtocolLink42 Protocol = "link42"
 )

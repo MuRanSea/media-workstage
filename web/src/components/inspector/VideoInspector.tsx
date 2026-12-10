@@ -17,6 +17,7 @@ import {
   videoModelPatch,
 } from '../../engine/cardParams.ts';
 import { compileCardVideoPayload, inferVideoProvider } from '../../engine/videoCompiler.ts';
+import { link42Locks } from '../../engine/link42.ts';
 import { refTag } from '../../engine/refTags.ts';
 import { UPLOAD_REF_LABELS, uploadRefKind } from '../../engine/uploadRefs.ts';
 import { isKling4 } from '../../engine/heighlinerRules.ts';
@@ -50,6 +51,9 @@ export const VideoInspector: React.FC<Props> = ({ card, cards, update, linkedPro
   const provider = card.provider ?? inferVideoProvider(card.model);
   const def = videoModelDef(card);
   const mode = card.mode ?? 'all_modal';
+  const modeChoices = def.modes ?? (['all_modal', 'first_last_frame', 'text_to_video'] as VideoTaskMode[]);
+  const link42 = protocolOf(provider) === 'link42';
+  const locks = link42 ? link42Locks(card.model, card.mode, provider) : {};
   const refs = card.references ?? [];
   const isHeighliner = protocolOf(provider) === 'heighliner';
   const cap = cardCapability(card);
@@ -80,15 +84,13 @@ export const VideoInspector: React.FC<Props> = ({ card, cards, update, linkedPro
         />
       </Section>
 
+      {modeChoices.length > 0 && (
       <Section title="生成方式">
-        <Field label="模式" hint={VIDEO_MODE_LABELS[mode].hint}>
+        <Field label="模式" hint={VIDEO_MODE_LABELS[mode]?.hint}>
           <Segmented
             value={mode}
             onChange={(m) => update(videoModePatch(card, m, def.maxRefs))}
-            options={(Object.keys(VIDEO_MODE_LABELS) as VideoTaskMode[])
-              // Video editing is offered only by the models that declare it.
-              .filter((m) => m !== 'video_edit' || supports(m))
-              .map((m) => ({
+            options={modeChoices.map((m) => ({
               value: m,
               label: VIDEO_MODE_LABELS[m].label,
               disabled: !supports(m),
@@ -106,6 +108,7 @@ export const VideoInspector: React.FC<Props> = ({ card, cards, update, linkedPro
           </Field>
         )}
       </Section>
+      )}
 
       {isHeighliner ? (
         <>
@@ -138,26 +141,30 @@ export const VideoInspector: React.FC<Props> = ({ card, cards, update, linkedPro
             <Segmented mono value={card.resolution ?? def.resolutions[0]} onChange={(r) => update({ resolution: r })} options={def.resolutions.map((r) => ({ value: r, label: r }))} />
           </Field>
           <Field label="时长">
-            {referType === 'base' ? (
+            {locks.duration !== undefined ? (
+              <p className="text-xs text-slate-400">编辑使用智能时长。</p>
+            ) : referType === 'base' ? (
               <p className="text-xs text-slate-400">编辑视频时，时长跟随原视频。</p>
             ) : (
               <Segmented
                 mono
                 value={card.duration ?? def.durations[0]}
                 onChange={(d) => update({ duration: d })}
-                options={def.durations.map((d) => ({ value: d, label: d === -1 ? '自适应' : `${d}s` }))}
+                options={def.durations.map((d) => ({ value: d, label: d === -1 ? (link42 ? '智能' : '自适应') : `${d}s` }))}
               />
             )}
           </Field>
-          <Field label="比例">
-            {mode === 'first_last_frame' ? (
+          {(def.ratios.length > 0 || locks.ratio) && <Field label="比例">
+            {locks.ratio ? (
+              <p className="text-xs text-slate-400">比例跟随源画面。</p>
+            ) : mode === 'first_last_frame' ? (
               <p className="text-xs text-slate-400">首尾帧模式下比例跟随首帧图片。</p>
             ) : referType === 'base' ? (
               <p className="text-xs text-slate-400">编辑视频时，比例跟随原视频。</p>
             ) : (
               <Segmented mono columns={4} value={card.ratio ?? def.ratios[0]} onChange={(r) => update({ ratio: r })} options={def.ratios.map((r) => ({ value: r, label: r === 'adaptive' ? '自适应' : r }))} />
             )}
-          </Field>
+          </Field>}
         </Section>
       )}
 
@@ -219,6 +226,7 @@ export const VideoInspector: React.FC<Props> = ({ card, cards, update, linkedPro
       {!isHeighliner && (
         <Section title="其他">
           {!referType && def.supportsAudio && <Toggle label="生成音频" checked={!!card.generateAudio} onChange={(v) => update({ generateAudio: v })} />}
+          {def.supportsWatermark && <Toggle label="水印" checked={!!card.watermark} onChange={(v) => update({ watermark: v })} />}
           {protocolOf(provider) === 'minimax' && (
             <Toggle label="自动优化提示词" hint="由 MiniMax 改写提示词后再生成" checked={!!card.promptOptimizer} onChange={(v) => update({ promptOptimizer: v })} />
           )}
@@ -235,17 +243,19 @@ export const VideoInspector: React.FC<Props> = ({ card, cards, update, linkedPro
               />
             </Field>
           )}
-          <Field label="随机种子" hint="-1 表示每次随机；固定数值可以复现相近的结果。">
-            <input
-              type="number"
-              value={card.seed ?? -1}
-              onChange={(e) => {
-                const n = parseInt(e.target.value, 10);
-                update({ seed: Number.isNaN(n) ? -1 : n });
-              }}
-              className={`${inputClass} font-mono focus:border-indigo-500`}
-            />
-          </Field>
+          {!link42 && (
+            <Field label="随机种子" hint="-1 表示每次随机；固定数值可以复现相近的结果。">
+              <input
+                type="number"
+                value={card.seed ?? -1}
+                onChange={(e) => {
+                  const n = parseInt(e.target.value, 10);
+                  update({ seed: Number.isNaN(n) ? -1 : n });
+                }}
+                className={`${inputClass} font-mono focus:border-indigo-500`}
+              />
+            </Field>
+          )}
         </Section>
       )}
 

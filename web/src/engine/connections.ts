@@ -7,6 +7,7 @@ import { capReferenceLimit, capVideoModes, cardCapability, isHeighliner, slotLim
 import { nextView, viewLabel } from './model3d.ts';
 import { isKling4 } from './heighlinerRules.ts';
 import { seedreamMaxReferences } from './cardParams.ts';
+import { link42RefCaps } from './link42.ts';
 
 export type ConnectResult =
   | { ok: true; patch: Partial<SpatialCard> }
@@ -17,7 +18,7 @@ export type ConnectResult =
  * included. Generation cards hold no output, and nothing takes a 3D model.
  */
 export function hasOutputPort(card: SpatialCard): boolean {
-  return card.role === 'result' && card.type !== '3d';
+  return card.role === 'result' && card.type !== '3d' && !(card.textRunId && card.status !== 'succeeded');
 }
 
 /** Which cards expose input slots (can be dropped on): generation cards. Results are finished. */
@@ -46,13 +47,25 @@ export function connectCards(source: SpatialCard, target: SpatialCard): ConnectR
   if (source.type === '3d') return { ok: false, reason: '3D 结果卡不能连接到其他卡片' };
 
   if (source.type === 'text') {
+    if (source.textRunId && source.status !== 'succeeded') return { ok: false, reason: '文本未完成，不能作为提示词' };
     if (target.promptSourceId === source.id) return { ok: false, reason: '已经连接过了' };
     return { ok: true, patch: { promptSourceId: source.id } };
   }
 
   if (source.gatewayFile && target.provider !== source.gatewayFile.provider) return { ok: false, reason: '平台文件只能连接到同一网关服务商下的模型' };
   if (source.type === 'upload' && source.mediaKind === 'audio') {
-    if (target.type !== 'video' || !isHeighliner(target.provider)) return { ok: false, reason: '音频只能连接到支持音频引用的 Heighliner 视频卡片' };
+    if (target.type === 'video' && protocolOf(target.provider) === 'link42') {
+      const refs = target.references ?? [];
+      if (refs.some((r) => r.cardId === source.id)) return { ok: false, reason: '已经连接过了' };
+      const caps = link42RefCaps(target.model, 'link42_reference', target.provider);
+      const used = refs.filter((ref) => ref.role === 'reference_audio').length;
+      if (!caps.audio || used >= caps.audio) return { ok: false, reason: caps.audio ? `最多 ${caps.audio} 段参考音频` : '当前模型不支持参考音频' };
+      const ref = taggedRef(source, 'reference_audio');
+      if ('ok' in ref) return ref;
+      const mode = target.mode === 'link42_edit' || target.mode === 'link42_extend' ? target.mode : 'link42_reference';
+      return { ok: true, patch: { mode, references: [...refs, ref] } };
+    }
+    if (target.type !== 'video' || !isHeighliner(target.provider)) return { ok: false, reason: '音频只能连接到支持音频引用的视频卡片' };
     const refs = target.references ?? [];
     if (refs.some((r) => r.cardId === source.id)) return { ok: false, reason: '已经连接过了' };
     if (target.mode && target.mode !== 'all_modal' && target.mode !== 'text_to_video') return { ok: false, reason: '参考音频请先切换到「多图参考」' };
@@ -296,6 +309,7 @@ function attachVideoToCapVideo(clip: SpatialCard, video: SpatialCard): ConnectRe
 export function effectivePrompt(card: SpatialCard, cards: SpatialCard[]): string {
   if (!card.promptSourceId) return card.prompt;
   const source = cards.find((c) => c.id === card.promptSourceId);
+  if (source?.textRunId && source.status !== 'succeeded') return '';
   return source?.textOutput?.trim() ? source.textOutput.trim() : card.prompt;
 }
 
@@ -310,6 +324,7 @@ export function withEffectivePrompt(card: SpatialCard, cards: SpatialCard[]): Sp
   if (source.status === 'queued' || source.status === 'running') {
     throw new Error(`连接的文本卡片「${source.title}」还在生成中，请等它完成后再生成`);
   }
+  if (source.textRunId && source.status !== 'succeeded') throw new Error('连接的文本未完成，不能作为提示词');
   if (!source.textOutput?.trim()) {
     throw new Error(`连接的文本卡片「${source.title}」还没有生成内容，请先生成文本`);
   }

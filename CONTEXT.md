@@ -38,7 +38,7 @@ This file is the canonical domain model glossary for `media-workstage`. Use thes
   _Avoid_: 参数卡
 
 - **Result Card (结果卡)**:
-  A card holding exactly one finished output — one image, one video or one text — linked to the Generation Card whose run produced it (or to the Result Card a `Result action` or Midjourney Describe ran on), and the thing other cards connect to and reuse. It appears as soon as the backend accepts the run and shows the run's progress until the output arrives (a text run is synchronous, so its Result Card appears when the text returns). A generation that yields several outputs (layers, storyboard frames) yields one Result Card per output. Image Result Cards carry an `@图N` tag and video Result Cards an `@视频N` tag (one shared counter); text ones carry none. An **Upload Card** is a Result Card with no source. Deleting its Generation Card leaves a Result Card standing on its own, without a source.
+  A card holding exactly one finished output — one image, one video or one text — linked to the Generation Card whose run produced it (or to the Result Card a `Result action` or Midjourney Describe ran on), and the thing other cards connect to and reuse. It appears as soon as the backend accepts the run and shows the run's progress until the output arrives (streaming text gets a Result Card at the first valid upstream event; buffered text appears when the complete response arrives). A generation that yields several outputs (layers, storyboard frames) yields one Result Card per output. Image Result Cards carry an `@图N` tag and video Result Cards an `@视频N` tag (one shared counter); text ones carry none. An **Upload Card** is a Result Card with no source. Deleting its Generation Card leaves a Result Card standing on its own, without a source.
   _Avoid_: 素材卡, asset card (collides with `TaskAsset`), 输出卡
 
 - **3D Generation Card / 3D Result Card (3D 生成卡 / 3D 结果卡)**:
@@ -62,16 +62,24 @@ This file is the canonical domain model glossary for `media-workstage`. Use thes
   A Provider that ships with the app (火山方舟, MiniMax, OpenAI, …) under a fixed legacy ID. It can be renamed and have its credential cleared, but never deleted. User-added Providers are **Custom Providers (自定义服务商)** and can be deleted; one can be added for any Protocol that can run cards, and it offers the same built-in models as the Preset Provider of its Protocol.
 
 - **Protocol (接入协议)**:
-  The API dialect a Provider speaks (Ark native, MiniMax, OpenAI-compatible, Anthropic, Gemini, APIMart, MJ Proxy, Heighliner). The Anthropic protocol (Messages API) runs text cards only. Determines which `ProviderAdapter` serves the Provider and which card kinds it can run.
+  The API dialect a Provider speaks (Ark native, MiniMax, OpenAI-compatible, Anthropic, Gemini, APIMart, MJ Proxy, Heighliner, LINK42). The Anthropic protocol (Messages API) runs text cards only. Determines which `ProviderAdapter` serves the Provider and which card kinds it can run.
   _Avoid_: provider type, vendor
 
 - **Heighliner protocol (Heighliner 平台协议)**:
   The Heighliner gateway's own protocol: its media platform protocol (`/media/v1`) for image, video and 3D cards plus its Chat Completions entry for text cards, all through one key. A Heighliner Provider is configured with the gateway's root address and is only ever user-added (no Preset Provider); its models come from the gateway's catalogs. The gateway's vendor-native and APIMart entries are not this protocol.
   _Avoid_: 媒体平台 (alone — the gateway also serves text), 网关服务商
 
+- **LINK42 protocol (LINK42 接入协议)**:
+  LINK42's own protocol: Chat Completions for text cards, the Images API for image cards, and the Videos API for video cards, all through one key. A LINK42 Provider is configured with the gateway's root address (`https://www.link42.ai`). The app ships one Preset Provider for it; further Custom Providers speak the same protocol. The models bound to it are the ones in that key's catalog, and a known model family's limits are this protocol's own **模型定义**. Reference files it uses are **LINK42 assets** of that Provider. A video card runs in one **LINK42 video mode**. The OpenAI-compatible, Ark, Anthropic, and Gemini protocols are not this protocol. See ADR 0013 and ADR 0014.
+  _Avoid_: 渠道, OpenAI 中转
+
 - **Capability descriptor (能力描述)**:
   What one model on a Heighliner Provider declares it accepts, as listed in the gateway's catalog: its parameters with their allowed values, the reference roles it takes (and whether each takes an asset library item), and its vendor options. A Heighliner card offers exactly what the descriptor declares, never what the same model accepts on another Protocol.
-  _Avoid_: model spec, 模型定义 (the hand-written limits other Protocols use)
+  _Avoid_: model spec, 模型定义
+
+- **模型定义**:
+  The limits a Protocol writes down for a model family: which parameters, reference roles, and values a card of that Protocol may offer. A Heighliner model has a **Capability descriptor** instead.
+  _Avoid_: model spec, 能力描述
 
 - **Delivery (交付)**:
   Storing the outputs of a successful Heighliner generation locally. An artifact counts only after its file is saved and recorded. While delivery is pending, query the same gateway task and reuse saved files. At the end the delivery is complete, partial or unavailable; none of those makes a succeeded generation fail. An expired artifact cannot be renewed (ADR 0012).
@@ -96,10 +104,10 @@ This file is the canonical domain model glossary for `media-workstage`. Use thes
   _Avoid_: MJ model version (`--v` / `--niji` stay prompt parameters)
 
 - **Upload Card (上传卡片)**:
-  A Result Card with no source holding a user-picked image or video (`type: 'upload'`, `mediaKind`). The file is saved into the project (`assets/uploads/`) and can be sent to the **Upload Platform** for a **Platform Asset ID** (素材库 `asset://<id>`, usable once review turns `Active`, Seedance only) and/or a **File URL** (7-day download link). Wired to a video card it becomes a reference: images as `reference_image` (`@图N`), videos as `reference_video` (`@视频N`, multi-reference mode, on models that take reference videos). A video reference must be uploaded first; images fall back to the saved file. A video Result Card uploads and wires in the same way.
+  A Result Card with no source holding a user-picked image or video (`type: 'upload'`, `mediaKind`). The file is saved into the project (`assets/uploads/`) and can be sent to the **Upload Platform** for a **Platform Asset ID** (素材库 `asset://<id>`, usable once review turns `Active`, Seedance only) and/or a **File URL** (7-day download link). Wired to a video card it becomes a reference: images as `reference_image` (`@图N`), videos as `reference_video` (`@视频N`, multi-reference mode, on models that take reference videos). A video reference must be uploaded first; images fall back to the saved file. A video Result Card uploads and wires in the same way. A file used by a LINK42 Provider is a **LINK42 asset** of that Provider, not a Platform Asset ID.
 
 - **Upload Platform (上传平台)**:
-  Where Upload Cards and video Result Cards send their files: the Heighliner platform's own business API (asset library `/api/volcengine/assets/*`, file store `/api/files/upload`), configured on its own page in Settings with separate addresses and API keys for the asset library and file links. It is not a Provider and no Provider's settings are used for uploads (ADR 0008).
+  Where Upload Cards and video Result Cards send their files: the Heighliner platform's own business API (asset library `/api/volcengine/assets/*`, file store `/api/files/upload`), configured on its own page in Settings with separate addresses and API keys for the asset library and file links. It is not a Provider and no Provider's settings are used for uploads (ADR 0008). A **LINK42 asset** is not uploaded here.
   _Avoid_: uploading "to a provider"
 
 - **Result action (结果动作)**:
@@ -108,7 +116,15 @@ This file is the canonical domain model glossary for `media-workstage`. Use thes
 
 - **Asset library reference (素材库参考)**:
   A Seedance video card's reference to an item already in the Ark asset library (素材库 & 虚拟人像库), entered by its asset ID and sent as `asset://<ASSET_ID>` in the image, video or audio slot. Ark protocol and `all_modal` only. The prompt names it by modality and position (`图N`, `视频N`, `音频N`, counted after the connected cards), never by the ID. Files of your own go through an Upload Card instead.
-  _Avoid_: asset (alone — collides with `TaskAsset` and `LocalAssetStore`)
+  _Avoid_: asset (alone — collides with `TaskAsset` and `LocalAssetStore`), LINK42 素材
+
+- **LINK42 video mode (LINK42 视频方式)**:
+  How a LINK42 video card uses the files connected to it. Exactly one of 文生/首尾帧, 参考创作, 编辑, or 延长. 编辑 and 延长 each require a reference video; with no reference video the card offers only 文生/首尾帧, and the connected images are frames. In 首尾帧 the first connected image is the first frame and the second is the last; another image and this mode cannot run. On Seedance 2.5, 首尾帧 uses an adaptive ratio, and 编辑 locks adaptive duration and the source ratio. 参考创作, 编辑, and 延长 send connected images as reference images. A mode that has more files than it allows cannot run. The four modes are the Seedance 2.x family's. Seedance 1.x has no video mode: duration and resolution stay on the card and are written into the prompt suffix, connected images go in order, and too many means the card cannot run. Generate-audio appears on 1.5 only. Wherever a card shows generate-audio, it defaults on and the request always sends true or false.
+  _Avoid_: omni mode, 全模态
+
+- **LINK42 asset (LINK42 素材)**:
+  A file kept under one LINK42 Provider's key and addressed as that gateway's `asset://<id>`. The Upload Card or Result Card that supplied the file remembers the reference for that Provider; a different Provider uploads again. The app does not list or delete these, and it does not declare a virtual portrait. See ADR 0014.
+  _Avoid_: 素材库参考, 上传平台, Platform Asset ID
 
 - **LocalAssetStore (本地资产库)**:
   The local filesystem repository responsible for caching uploaded reference assets, downloading finished generation outputs, and serving them via local HTTP endpoints.
